@@ -94,5 +94,20 @@ services:
     depends_on:
       - spark-master
 
+  # --- INTERFACE DE CHAT (Streamlit) ---
+  streamlit:
+    build:
+      context: .
+      dockerfile: Dockerfile.streamlit
+    image: dataeng_rag_llm_juridico_streamlit
+    container_name: dataeng_rag_llm_juridico_streamlit
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./serving:/app/serving
+    depends_on:
+      - ollama
+      - chromadb
+
 volumes:
   postgres_data:
