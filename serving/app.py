@@ -10,7 +10,7 @@ Fluxo:
 
 import streamlit as st
 
-from rag_query import build_rag_chain
+from rag_query import build_rag_chain, format_docs
 
 
 st.set_page_config(
@@ -31,7 +31,7 @@ def get_chain():
     return build_rag_chain()
 
 
-chain, retriever = get_chain()
+retriever, answer_chain = get_chain()
 
 
 def render_sources(sources: list[dict]) -> None:
@@ -71,6 +71,7 @@ if question := st.chat_input("Faça uma pergunta sobre o caso..."):
         st.markdown(question)
 
     with st.chat_message("assistant"):
+        # Recupera UMA vez: as mesmas fontes alimentam a exibição e a geração.
         with st.spinner("Buscando trechos relevantes..."):
             docs = retriever.invoke(question)
 
@@ -85,7 +86,8 @@ if question := st.chat_input("Faça uma pergunta sobre o caso..."):
         # Streaming da resposta: vai escrevendo no placeholder conforme o LLM gera.
         placeholder = st.empty()
         full_answer = ""
-        for chunk in chain.stream(question):
+        context = format_docs(docs)
+        for chunk in answer_chain.stream({"context": context, "question": question}):
             full_answer += chunk
             placeholder.markdown(full_answer + "▌")
         placeholder.markdown(full_answer)
