@@ -1,21 +1,7 @@
-"""
-RAG Query — Pergunta-resposta sobre o caso Boate Kiss.
+"""RAG híbrido (BM25 + vetorial via RRF) sobre os documentos do caso Boate Kiss.
 
-Busca HÍBRIDA (lexical BM25 + vetorial) fundida por Reciprocal Rank Fusion (RRF):
-
-  pergunta
-    ├─ vetorial: embedding paraphrase-multilingual → MMR no ChromaDB
-    └─ lexical:  [LLM extrai termos/sinônimos] → BM25 sobre todos os chunks
-    → RRF funde os dois rankings → top-K chunks → llama3 → resposta
-
-Por que híbrido: lookups factuais de termo exato / nome próprio (ex: "quem eram
-os sócios" → chunk "Elissandro... Mauro... proprietários do estabelecimento") são
-o ponto fraco de embeddings. BM25 ranqueia por raridade do termo e acerta esses
-casos; o vetorial cobre perguntas conceituais/paráfrase. RRF combina os dois sem
-precisar calibrar scores entre escalas diferentes.
-
-Uso (validação CLI standalone):
-  docker compose run --rm streamlit python rag_query.py "Qual foi a sentença aplicada aos réus?"
+Uso CLI:
+  docker compose run --rm streamlit python rag_query.py "sua pergunta"
 """
 
 import os
@@ -43,27 +29,24 @@ CHROMA_PORT = int(os.getenv("CHROMA_PORT", "8000"))
 
 COLLECTION_NAME = "boate_kiss_index"
 LLM_MODEL = "llama3"
-EMBEDDING_MODEL = "paraphrase-multilingual"  # multilingual, forte em PT-BR
+EMBEDDING_MODEL = "paraphrase-multilingual"
 
-DENSE_K = 10         # candidatos da busca vetorial (MMR)
-FETCH_K = 30         # candidatos antes do MMR re-ranquear
-MMR_LAMBDA = 0.5     # 0 = diversidade máxima, 1 = similaridade pura
-BM25_K = 10          # candidatos da busca lexical (BM25)
-FINAL_K = 8          # nº final de chunks enviados ao LLM (pós-fusão)
-RRF_K = 60           # constante do Reciprocal Rank Fusion (padrão da literatura)
+DENSE_K = 10
+FETCH_K = 30
+MMR_LAMBDA = 0.5
+BM25_K = 10
+FINAL_K = 8
+RRF_K = 60
 
 
 def _normalize(text: str) -> list[str]:
-    """Tokeniza para BM25: minúsculas, sem acento, só alfanuméricos.
-    Normalizar acento/caixa nos dois lados (índice e query) torna o match
-    robusto a 'ÉLTON' vs 'élton' e 'socios' vs 'sócios'."""
+    # Tokenização robusta a acento/caixa nos dois lados (índice e query).
     text = unicodedata.normalize("NFKD", text)
     text = "".join(c for c in text if not unicodedata.combining(c))
     return re.findall(r"[a-z0-9]+", text.lower())
 
 
 def _doc_key(doc: Document) -> str:
-    """Chave estável de um chunk (p/ dedup e fusão entre rankings)."""
     return hashlib.md5(doc.page_content.encode("utf-8")).hexdigest()
 
 
@@ -72,15 +55,6 @@ def format_docs(docs: list[Document]) -> str:
 
 
 class _HybridPtRetriever(BaseRetriever):
-    """Busca híbrida vetorial + BM25, fundida por RRF.
-
-    - Vetorial: `base_retriever` (Chroma MMR) — recall semântico/paráfrase.
-    - Lexical: BM25 sobre todos os chunks, com a query enriquecida por
-      termos/sinônimos extraídos via LLM (sócios → proprietários, donos...).
-    - Fusão: Reciprocal Rank Fusion — combina os dois rankings por posição,
-      sem precisar normalizar scores de escalas diferentes.
-    """
-
     base_retriever: Any = Field(...)
     llm: Any = Field(...)
     bm25: Any = Field(default=None)
@@ -113,13 +87,12 @@ class _HybridPtRetriever(BaseRetriever):
         ranked = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)
         out: list[Document] = []
         for i in ranked[: self.bm25_k]:
-            if scores[i] <= 0:  # sem overlap de termo → para
+            if scores[i] <= 0:
                 break
             out.append(self.corpus_docs[i])
         return out
 
     def _extract_search_terms(self, query: str) -> list[str]:
-        """LLM extrai termos-chave e sinônimos jurídicos para a busca lexical."""
         prompt = ChatPromptTemplate.from_template(
             """Para a pergunta abaixo, liste termos importantes para busca em documentos jurídicos.
 Inclua sinônimos jurídicos (ex: "sócios" → também "proprietários", "donos", "réus", "acusados").
@@ -153,13 +126,11 @@ Termos e sinônimos:"""
 
 
 def build_rag_chain():
-    """Monta o RAG e devolve (retriever, answer_chain).
+    """Monta o pipeline e devolve (retriever, answer_chain).
 
-    Separados de propósito: a UI recupera UMA vez (retriever.invoke) para
-    mostrar as fontes E alimentar a geração, sem recuperar de novo dentro da
-    chain — corta pela metade as chamadas ao LLM por pergunta.
-    `answer_chain` recebe {"context", "question"} e devolve a resposta (stream-able)."""
-
+    Separados para a UI recuperar uma única vez por pergunta — as mesmas fontes
+    alimentam o expander e o LLM, sem chamadas redundantes.
+    """
     embeddings = OllamaEmbeddings(model=EMBEDDING_MODEL, base_url=OLLAMA_BASE_URL)
 
     chroma_client = chromadb.HttpClient(host=CHROMA_HOST, port=CHROMA_PORT)
@@ -176,7 +147,6 @@ def build_rag_chain():
 
     llm = ChatOllama(model=LLM_MODEL, base_url=OLLAMA_BASE_URL, temperature=0)
 
-    # Índice BM25 sobre TODOS os chunks (corpus pequeno cabe em memória).
     collection = chroma_client.get_collection(COLLECTION_NAME)
     raw = collection.get(include=["documents", "metadatas"])
     corpus_texts = raw.get("documents") or []

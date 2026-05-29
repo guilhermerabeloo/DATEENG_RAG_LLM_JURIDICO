@@ -1,12 +1,4 @@
-"""
-Streamlit chat UI para o RAG jurídico (Caso Boate Kiss).
-
-Roda dentro do container `streamlit` (docker-compose) com WORKDIR /app/serving.
-Acessar em http://localhost:8501.
-
-Fluxo:
-  pergunta do usuário → retriever (ChromaDB) → contexto + pergunta → llama3 → resposta (streaming)
-"""
+"""Streamlit chat UI para o RAG jurídico (Caso Boate Kiss)."""
 
 import streamlit as st
 
@@ -22,7 +14,7 @@ st.set_page_config(
 st.title("⚖️ LEGAL-RAG — Caso Boate Kiss")
 st.caption(
     "Consulta jurídica via RAG sobre acórdão e sentença do TJRS. "
-    "Embeddings: nomic-embed-text · LLM: llama3 · Vetor: ChromaDB"
+    "Retrieval híbrido BM25 + vetorial (paraphrase-multilingual) · LLM: llama3 · Vetor: ChromaDB"
 )
 
 
@@ -41,7 +33,6 @@ def render_sources(sources: list[dict]) -> None:
             st.text(src["preview"])
 
 
-# Histórico do chat persiste enquanto a aba estiver aberta.
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
@@ -71,7 +62,7 @@ if question := st.chat_input("Faça uma pergunta sobre o caso..."):
         st.markdown(question)
 
     with st.chat_message("assistant"):
-        # Recupera UMA vez: as mesmas fontes alimentam a exibição e a geração.
+        # Recupera uma única vez: as mesmas fontes alimentam exibição e geração.
         with st.spinner("Buscando trechos relevantes..."):
             docs = retriever.invoke(question)
 
@@ -83,7 +74,6 @@ if question := st.chat_input("Faça uma pergunta sobre o caso..."):
             for d in docs
         ]
 
-        # Streaming da resposta: vai escrevendo no placeholder conforme o LLM gera.
         placeholder = st.empty()
         full_answer = ""
         context = format_docs(docs)
