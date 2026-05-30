@@ -2,45 +2,39 @@ from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from datetime import datetime
 
-
 spark = SparkSession.builder \
     .appName("RAG_LLM_JURIDICO_BRONZE") \
     .getOrCreate()
 
 spark.sparkContext.setLogLevel("ERROR")
 
-RAW_PATH = "/opt/bitnami/spark/data/pdf/"
-BRONZE_OUTPUT_PATH = "/opt/bitnami/spark/data/delta/bronze/boate_kiss_files"
 
-def ingest_pdfs_to_bronze(input_path, output_path):
-    """
-    Lê arquivos PDF como binários e salva na camada Bronze com metadados.
-    """
-    print(f"[{datetime.now()}] Iniciando ingestão de: {input_path}")
-    
-    # Lendo arquivos em modo binário
-    df_raw = spark.read.format("binaryFile") \
-        .option("pathGlobFilter", "*.pdf") \
-        .option("recursiveFileLookup", "true") \
-        .load(input_path)
+# ====================
+## ETL
+# ====================
 
-    # 3. Adição de Metadados
-    df_bronze = df_raw.select(
-        F.col("path").alias("source_path"),
-        F.col("content"), # O PDF bruto em binário
-        F.current_timestamp().alias("ingestion_timestamp"),
-        F.input_file_name().alias("file_name")
+try:
+    # Extract
+    df_raw = spark.read.format("binaryFile").option("pathGlobFilter", "*.pdf").option("recursiveFileLookup", "true").load("/opt/bitnami/spark/data/pdf/")
+
+
+    # Transform
+    df_bronze = (
+        df_raw
+            .select(
+                F.col("path").alias("source_path"),
+                F.col("content"),
+                F.current_timestamp().alias("ingestion_timestamp"),
+                F.input_file_name().alias("file_name")
+            ) # PDF bruto em binário + metadados de ingestão
     )
-    
-    df_bronze.show()
 
-    # 4. Escrita na Camada Bronze 
-    df_bronze.write \
-        .format("delta") \
-        .mode("overwrite") \
-        .save(output_path)
-    
-    print(f"[{datetime.now()}] Ingestão concluída com sucesso em: {output_path}")
 
-if __name__ == "__main__":
-    ingest_pdfs_to_bronze(RAW_PATH, BRONZE_OUTPUT_PATH)
+    # Load
+    df_bronze.write.format("delta").mode("overwrite").save("/opt/bitnami/spark/data/delta/bronze/boate_kiss_files")
+
+except Exception as e:
+    print(f"[{datetime.now()}] Erro no processamento da camada Bronze: {e}")
+    raise
+finally:
+    spark.stop()

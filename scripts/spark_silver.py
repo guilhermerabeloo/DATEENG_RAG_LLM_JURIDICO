@@ -13,10 +13,6 @@ spark = SparkSession.builder \
 spark.sparkContext.setLogLevel("ERROR")
 
 
-# ====================
-## FUNCOES AUXILIARES
-# ====================
-
 # 1. PARSING: Extraindo texto do PDF binário
 @F.udf(returnType=StringType())
 def extract_pdf_text(content):
@@ -78,33 +74,57 @@ def chunk_text(cleaned_text):
 ## ETL
 # ====================
 
-# Extract
-df_bronze = spark.read.format("delta").load("/opt/bitnami/spark/data/delta/bronze/boate_kiss_files")
+try:
+    # Extract
+    df_bronze = spark.read.format("delta").load("/opt/bitnami/spark/data/delta/bronze/boate_kiss_files")
 
-df_extracted = df_bronze.withColumn("raw_text", extract_pdf_text(F.col("content"))) \
-                         .filter(F.col("raw_text").isNotNull())
+    df_extracted = (
+        df_bronze
+            .withColumn("raw_text", extract_pdf_text(F.col("content")))
+            .filter(
+                F.col("raw_text").isNotNull()
+            )
+    )
 
 
-# Transform
-df_cleaned = df_extracted.withColumn("cleaned_text", clean_legal_text(F.col("raw_text"))) \
-                          .filter(F.col("cleaned_text").isNotNull())
+    # Transform
+    df_cleaned = (
+        df_extracted
+            .withColumn("cleaned_text", clean_legal_text(F.col("raw_text")))
+            .filter(
+                F.col("cleaned_text").isNotNull()
+            )
+    )
 
-df_chunked = df_cleaned.withColumn("chunks", chunk_text(F.col("cleaned_text"))) \
-                        .filter(F.col("chunks").isNotNull())
 
-df_silver = df_chunked.withColumn("chunk", F.explode(F.col("chunks"))) \
-                       .withColumn("processing_timestamp", F.current_timestamp()) \
-                       .select(
-                           F.col("file_name"),
-                           F.col("chunk").alias("text"),
-                           F.col("cleaned_text").alias("full_text"),
-                           F.col("ingestion_timestamp"),
-                           F.col("processing_timestamp")
-                       ) # Explodir chunks (1 linha por chunk) e adicionar metadados
+    df_chunked = (
+        df_cleaned
+            .withColumn("chunks", chunk_text(F.col("cleaned_text")))
+            .filter(
+                F.col("chunks").isNotNull()
+            )
+    )
 
-# Load
-df_silver.write \
-    .format("delta") \
-    .mode("overwrite") \
-    .save("/opt/bitnami/spark/data/delta/silver/boate_kiss_refined")
+    df_silver = (
+        df_chunked
+            .withColumn("chunk", F.explode(F.col("chunks")))
+            .withColumn("processing_timestamp", F.current_timestamp())
+            .select(
+                F.col("file_name"),
+                F.col("chunk").alias("text"),
+                F.col("cleaned_text").alias("full_text"),
+                F.col("ingestion_timestamp"),
+                F.col("processing_timestamp")
+            ) # Explodir chunks (1 linha por chunk) e adicionar metadados
+    )
+
+
+    # Load
+    df_silver.write.format("delta").mode("overwrite").save("/opt/bitnami/spark/data/delta/silver/boate_kiss_refined")
+
+except Exception as e:
+    print(f"[{datetime.now()}] Erro no processamento da camada Silver: {e}")
+    raise
+finally:
+    spark.stop()
 

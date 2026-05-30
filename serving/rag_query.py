@@ -40,7 +40,6 @@ RRF_K = 60
 
 
 def _normalize(text: str) -> list[str]:
-    # Tokenização robusta a acento/caixa nos dois lados (índice e query).
     text = unicodedata.normalize("NFKD", text)
     text = "".join(c for c in text if not unicodedata.combining(c))
     return re.findall(r"[a-z0-9]+", text.lower())
