@@ -21,6 +21,7 @@ standalone_admin_password.txt
 # --- Dados do Projeto ---
 data/*
 !data/.gitkeep
+!data/pdf/
 PROGRESS.md
 
 # --- OS e IDE ---
