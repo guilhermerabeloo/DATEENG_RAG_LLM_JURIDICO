@@ -96,18 +96,21 @@ PDFs (data/pdf/)
 
 ### Setup
 ```bash
-# 1. Sobe a stack completa
+# 1. Cria o .env e define a senha em AIRFLOW_UI_PWD
+cp .env.example .env
+
+# 2. Sobe a stack completa
 docker compose up -d --build
 
-# 2. Baixa os modelos Ollama (apenas na primeira vez)
+# 3. Baixa os modelos Ollama (apenas na primeira vez)
 docker compose exec ollama ollama pull llama3
 docker compose exec ollama ollama pull paraphrase-multilingual
 
-# 3. Executa o pipeline via Airflow
+# 4. Executa o pipeline via Airflow
 #    → acesse http://localhost:8080
 #    → ative a DAG "etl_spark_rag_juridico" e dispare um run
 
-# 4. Use o chat
+# 5. Use o chat
 #    → http://localhost:8501
 ```
 
